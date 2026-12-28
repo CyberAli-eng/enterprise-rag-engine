@@ -85,7 +85,8 @@ def _get_pinecone_index():
     if settings.pinecone_index not in existing:
         pc.create_index(
             name=settings.pinecone_index,
-            dimension=384 if settings.embedding_provider == "local" else 1536,
+            # Runs the model once, which also covers models whose size isn't documented.
+            dimension=len(get_embeddings().embed_query("dimension check")),
             metric="cosine",
             spec=ServerlessSpec(cloud=settings.pinecone_cloud, region=settings.pinecone_region),
         )
