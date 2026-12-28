@@ -131,7 +131,7 @@ Supported files: `.txt`, `.md`, `.pdf` and `.docx`, up to 5 MB each and 20 files
 
 Uploading a file again replaces the previous version of that file for that tenant, so answers don't mix old and new policies. If an upload fails, the previous version stays.
 
-> **Upgrading:** versions before this stored documents without a `tenant_id` under a tenant called `default`. Send `tenant_id=default` to keep reading them. Two cases aren't replaced automatically, so ingest them into a fresh collection or index: Pinecone chunks (they have random ids), and files the CLI loaded from subfolders (now named by path, such as `hr/leave.md`, instead of `leave.md`).
+> **Upgrading to 1.1:** earlier versions stored documents without a `tenant_id` under a tenant called `default`. Send `tenant_id=default` to keep reading them. Two cases aren't replaced automatically, so ingest them into a fresh collection or index: Pinecone chunks (they have random ids), and files the CLI loaded from subfolders (now named by path, such as `hr/leave.md`, instead of `leave.md`).
 
 ### Ask a question
 
@@ -199,6 +199,10 @@ docker compose --profile local up --build  # free local LLM via Ollama
 - [x] Bind API keys to the tenants they may access
 - [ ] Streaming responses (SSE) for the `/query` endpoint
 - [x] PDF/DOCX ingestion support alongside `.txt`/`.md`
+
+## Contributing
+
+Contributions are welcome, including your first one. [CONTRIBUTING.md](CONTRIBUTING.md) explains the setup and the rules that keep tenants apart, and these [good first issues](https://github.com/CyberAli-eng/enterprise-rag-engine/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) are ready to pick up.
 
 ## License
 

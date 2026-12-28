@@ -4,8 +4,7 @@ LLM provider abstraction.
 `LLM_PROVIDER` selects the backend:
 - "openai"   -> OpenAI hosted models (gpt-4o-mini, gpt-4o, ...)
 - "groq"     -> Groq's OpenAI-compatible API serving Llama-3 at very low
-                latency/cost — a good "modern AI + cost-aware engineering"
-                talking point for a portfolio piece.
+                latency and cost.
 - "together" -> Together AI, another OpenAI-compatible host for Llama-3 /
                 Mixtral etc.
 - "ollama"   -> a local model served by Ollama (free, nothing leaves the

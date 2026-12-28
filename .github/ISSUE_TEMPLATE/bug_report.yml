@@ -1,0 +1,32 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Found a security problem? Please don't describe it here. Open an issue that only says you have a security report.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The request you sent, or the command you ran. Remove API keys and private documents.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error message
+      render: text
+  - type: input
+    id: setup
+    attributes:
+      label: Your setup
+      description: Version or commit, operating system, VECTOR_STORE, LLM_PROVIDER and EMBEDDING_PROVIDER
+      placeholder: v1.1.0, Ubuntu 24.04, chroma, ollama, local

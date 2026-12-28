@@ -16,7 +16,7 @@ app = FastAPI(
     title=settings.app_name,
     description="Secure Retrieval-Augmented Generation engine for connecting "
     "unstructured corporate data to LLMs.",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 app.add_middleware(
