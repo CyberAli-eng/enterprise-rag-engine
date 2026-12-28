@@ -127,9 +127,9 @@ Or bulk-ingest a folder without going through HTTP:
 python scripts/ingest_cli.py ./sample_docs --tenant-id acme-corp
 ```
 
-Uploading a file again replaces the previous version of that file for that tenant, so answers never mix old and new policies.
+Uploading a file again replaces the previous version of that file for that tenant, so answers don't mix old and new policies. If an upload fails, the previous version stays.
 
-> **Upgrading:** versions before this stored documents without a `tenant_id` under a tenant called `default`. Send `tenant_id=default` to keep reading them. With Pinecone, chunks stored by those versions have random ids and aren't replaced automatically; re-create the index and ingest again.
+> **Upgrading:** versions before this stored documents without a `tenant_id` under a tenant called `default`. Send `tenant_id=default` to keep reading them. Two cases aren't replaced automatically, so ingest them into a fresh collection or index: Pinecone chunks (they have random ids), and files the CLI loaded from subfolders (now named by path, such as `hr/leave.md`, instead of `leave.md`).
 
 ### Ask a question
 

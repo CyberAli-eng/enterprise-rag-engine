@@ -1,4 +1,6 @@
 """Uploading a new version of a document replaces the old one, inside one tenant only."""
+import threading
+
 import pytest
 from langchain_core.documents import Document
 from langchain_core.embeddings import DeterministicFakeEmbedding
@@ -74,6 +76,54 @@ def test_failed_upload_keeps_the_old_version(store, monkeypatch):
 def test_two_files_with_the_same_name_in_one_upload_are_both_kept(store):
     store.add_documents(_docs("notes.md", "first", "second"), tenant_id="acme")
     assert _texts(store, "acme") == {"first", "second"}
+
+
+def test_upload_that_fails_halfway_keeps_only_the_old_version(store, monkeypatch):
+    monkeypatch.setattr(store, "_WRITE_BATCH_SIZE", 2)
+    store.add_documents(_docs("leave.md", "old 1", "old 2", "old 3"), tenant_id="acme")
+    chroma = store.get_vector_store()
+    real_add, calls = chroma.add_documents, []
+
+    def fail_on_second_batch(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("connection lost")
+        return real_add(*args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(chroma, "add_documents", fail_on_second_batch)
+        with pytest.raises(RuntimeError, match="connection lost"):
+            store.add_documents(_docs("leave.md", "new 1", "new 2", "new 3"), tenant_id="acme")
+    assert _texts(store, "acme") == {"old 1", "old 2", "old 3"}
+
+
+def test_simultaneous_uploads_of_one_document_do_not_mix(store, monkeypatch):
+    chroma = store.get_vector_store()
+    real_add, both_started = chroma.add_documents, threading.Barrier(2)
+
+    def slow_add(*args, **kwargs):
+        try:
+            both_started.wait(timeout=0.5)  # without a lock, both uploads meet here
+        except threading.BrokenBarrierError:
+            pass
+        return real_add(*args, **kwargs)
+
+    monkeypatch.setattr(chroma, "add_documents", slow_add)
+    uploads = [threading.Thread(target=store.add_documents, args=(_docs("leave.md", *texts), "acme"))
+               for texts in (("a1", "a2", "a3"), ("b1",))]
+    for upload in uploads:
+        upload.start()
+    for upload in uploads:
+        upload.join()
+    assert _texts(store, "acme") in ({"a1", "a2", "a3"}, {"b1"})
+
+
+def test_upload_larger_than_chromas_batch_limit(store):
+    limit = store.get_vector_store()._client.get_max_batch_size()
+    chunks = _docs("big.txt", *(f"chunk {i}" for i in range(limit + 1)))
+    assert store.add_documents(chunks, tenant_id="acme") == limit + 1
+    store.add_documents(_docs("big.txt", "small now"), tenant_id="acme")
+    assert _texts(store, "acme") == {"small now"}
 
 
 class _FakePineconeIndex:
