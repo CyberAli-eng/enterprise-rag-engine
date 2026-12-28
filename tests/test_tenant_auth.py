@@ -1,5 +1,6 @@
 """API keys bound to tenants via API_KEY_TENANTS may only use their own tenants."""
 import json
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
@@ -25,6 +26,7 @@ def bound_keys(monkeypatch, tmp_path):
     security._request_log.clear()
     yield
     get_settings.cache_clear()
+    security._request_log.clear()
 
 
 def _status(api_key, requested):
@@ -152,3 +154,44 @@ def test_ingest_without_any_tenant_is_rejected(client):
                      headers={"X-API-Key": "legacy-key"})
     assert resp.status_code == 400
     assert "ingest" not in calls
+
+
+def test_rate_limit_retry_after_uses_oldest_request(client, monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "2")
+    get_settings.cache_clear()
+    now = 1000.0
+    monkeypatch.setattr(security, "time", SimpleNamespace(time=lambda: now))
+    http, _ = client
+
+    def query():
+        return http.post("/query", json={"question": "Leave days?"},
+                         headers={"X-API-Key": "acme-key"})
+
+    assert query().status_code == 200
+    now = 1010.0
+    assert query().status_code == 200
+
+    # Fractional seconds must round up from the OLDEST accepted request;
+    # rejected retries must not consume quota or restart the wait.
+    for now, retry_after in [(1020.25, "40"), (1059.75, "1"), (1060.0, "1")]:
+        resp = query()
+        assert resp.status_code == 429
+        assert resp.json()["detail"] == "Rate limit exceeded. Try again shortly."
+        assert resp.headers.get("Retry-After") == retry_after
+
+    now = 1060.125
+    resp = query()
+    assert resp.status_code == 200
+    assert "Retry-After" not in resp.headers
+
+
+def test_rate_limit_retry_after_when_limit_is_zero(client, monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "0")
+    get_settings.cache_clear()
+    http, _ = client
+    # The existing zero limit denies all traffic, with no oldest request.
+    # Keep that behaviour and provide the full window as a fallback hint.
+    resp = http.post("/query", json={"question": "Leave days?"},
+                     headers={"X-API-Key": "acme-key"})
+    assert resp.status_code == 429
+    assert resp.headers.get("Retry-After") == "60"

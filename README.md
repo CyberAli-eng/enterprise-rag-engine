@@ -189,6 +189,7 @@ docker compose --profile local up --build  # free local LLM via Ollama
 - No API key, database URL, or model credential is ever hardcoded — everything is read from environment variables via `app/config.py`.
 - `.env` is git-ignored; only `.env.example` (placeholders) is committed.
 - CI runs TruffleHog on every push to catch any credential that slips through review.
+- When the in-memory rate limiter rejects a request with **429**, the `Retry-After` header gives the whole seconds to wait until the oldest request expires, rounded up to at least 1 second. If the limit is non-positive and no requests have been accepted, the header gives the full 60-second window as a retry hint.
 - Per-tenant metadata filtering prevents cross-tenant document leakage at the retrieval layer, not just at the application layer. Every search is scoped to exactly one tenant, and a request that doesn't identify one is rejected.
 - **Trust boundary:** by default API keys are service-level, so any valid key may pass any `tenant_id`. That fits a trusted backend calling the engine on behalf of its users. Before giving keys to end customers, [bind them to tenants](#bind-api-keys-to-tenants) with `API_KEY_TENANTS` and turn on `STRICT_TENANT_BINDING`.
 

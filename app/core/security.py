@@ -9,6 +9,7 @@ Rate limiting: a lightweight in-memory sliding-window limiter keyed by API
 key (or client IP as a fallback). Good enough for a single-instance
 deployment; swap for Redis-backed limiting if you scale horizontally.
 """
+import math
 import time
 from collections import defaultdict, deque
 from typing import Optional
@@ -51,9 +52,13 @@ def enforce_rate_limit(request: Request, api_key: str = Depends(verify_api_key))
         log.popleft()
 
     if len(log) >= limit:
+        # A non-positive limit can reject even when the log is empty.
+        remaining = window - (now - log[0]) if log else window
+        retry_after = max(1, math.ceil(remaining))
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Rate limit exceeded. Try again shortly.",
+            headers={"Retry-After": str(retry_after)},
         )
     log.append(now)
 
