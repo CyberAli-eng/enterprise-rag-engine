@@ -32,7 +32,9 @@ def _format_context(chunks) -> str:
     parts = []
     for i, doc in enumerate(chunks, start=1):
         source = doc.metadata.get("source", "unknown")
-        parts.append(f"[{i}] (source: {source})\n{doc.page_content}")
+        page = doc.metadata.get("page")
+        location = f"{source}, page {int(page)}" if page is not None else source
+        parts.append(f"[{i}] (source: {location})\n{doc.page_content}")
     return "\n\n".join(parts)
 
 
@@ -61,6 +63,7 @@ def answer_question(question: str, tenant_id: str) -> QueryResponse:
         SourceChunk(
             source=doc.metadata.get("source", "unknown"),
             snippet=doc.page_content[:280],
+            page=doc.metadata.get("page"),
         )
         for doc in chunks
     ]

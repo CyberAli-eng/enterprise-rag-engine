@@ -117,15 +117,17 @@ Visit `http://localhost:8000/docs` for interactive API docs.
 ```bash
 curl -X POST http://localhost:8000/ingest \
   -H "X-API-Key: <your key>" \
-  -F "files=@sample_docs/policy.txt" \
-  -F "tenant_id=acme-corp"
+  -F "files=@sample_docs/acme/employee-handbook.md" \
+  -F "tenant_id=acme"
 ```
 
 Or bulk-ingest a folder without going through HTTP:
 
 ```bash
-python scripts/ingest_cli.py ./sample_docs --tenant-id acme-corp
+python scripts/ingest_cli.py ./sample_docs/globex --tenant-id globex
 ```
+
+Supported files: `.txt`, `.md`, `.pdf` and `.docx`, up to 5 MB each and 20 files per request. PDF answers cite the page number. Scanned PDFs need OCR first, and password-protected files are rejected.
 
 Uploading a file again replaces the previous version of that file for that tenant, so answers don't mix old and new policies. If an upload fails, the previous version stays.
 
@@ -137,8 +139,10 @@ Uploading a file again replaces the previous version of that file for that tenan
 curl -X POST http://localhost:8000/query \
   -H "X-API-Key: <your key>" \
   -H "Content-Type: application/json" \
-  -d '{"question": "What is the refund policy?", "tenant_id": "acme-corp"}'
+  -d '{"question": "How many days of annual leave do I get?", "tenant_id": "acme"}'
 ```
+
+Now send the same question with `"tenant_id": "globex"`. The search only sees Globex's documents, so Acme's leave policy never reaches the model.
 
 ### Bind API keys to tenants
 
@@ -180,8 +184,6 @@ docker compose --profile local up --build  # free local LLM via Ollama
 
 **AWS free tier:** build the Docker image, push to ECR, run on an EC2 `t2.micro` or App Runner; attach an EBS volume if you want the Chroma index to persist across restarts, or switch `VECTOR_STORE=pinecone` for managed persistence instead.
 
-Live demo: _add your deployed URL here once hosted_.
-
 ## Security notes
 
 - No API key, database URL, or model credential is ever hardcoded — everything is read from environment variables via `app/config.py`.
@@ -196,7 +198,7 @@ Live demo: _add your deployed URL here once hosted_.
 - [ ] Add JWT-based user auth in front of the API-key service layer
 - [x] Bind API keys to the tenants they may access
 - [ ] Streaming responses (SSE) for the `/query` endpoint
-- [ ] PDF/DOCX ingestion support alongside `.txt`/`.md`
+- [x] PDF/DOCX ingestion support alongside `.txt`/`.md`
 
 ## License
 

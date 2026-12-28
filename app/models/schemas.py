@@ -11,6 +11,7 @@ class QueryRequest(BaseModel):
 class SourceChunk(BaseModel):
     source: str
     snippet: str
+    page: Optional[int] = Field(default=None, description="Page number, for PDF sources")
 
 
 class QueryResponse(BaseModel):

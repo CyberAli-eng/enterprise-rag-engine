@@ -27,6 +27,10 @@ jobs:
           CHROMA_PERSIST_DIR: ./test_chroma_db
         run: pytest -v
 
+      # The tests use fake embeddings; this loads the real model and stores the sample documents.
+      - name: Run the README ingest example
+        run: python scripts/ingest_cli.py ./sample_docs/acme --tenant-id acme
+
   secret-scan:
     runs-on: ubuntu-latest
     steps:
