@@ -1,7 +1,8 @@
 #!/usr/bin/env python
 """
 Bulk-ingest every .txt/.md file in a folder into the configured vector store,
-without going through the HTTP API. Useful for seeding a demo or for
+without going through the HTTP API. Running it again replaces documents that
+changed (matched by their path inside the folder). Useful for seeding a demo or for
 scheduled batch ingestion jobs.
 
 Usage:
@@ -22,7 +23,7 @@ from app.services.vector_store import add_documents  # noqa: E402
 def main() -> None:
     parser = argparse.ArgumentParser(description="Bulk ingest documents into the RAG vector store")
     parser.add_argument("folder", type=str, help="Folder containing .txt/.md files")
-    parser.add_argument("--tenant-id", type=str, default="default")
+    parser.add_argument("--tenant-id", type=str, required=True, help="Tenant that owns these documents")
     args = parser.parse_args()
 
     folder = Path(args.folder)
@@ -34,7 +35,7 @@ def main() -> None:
         if path.suffix.lower() not in {".txt", ".md"}:
             continue
         text = path.read_text(encoding="utf-8", errors="ignore")
-        documents.append(Document(page_content=text, metadata={"source": str(path.name)}))
+        documents.append(Document(page_content=text, metadata={"source": path.relative_to(folder).as_posix()}))
 
     if not documents:
         print("No .txt/.md files found.")

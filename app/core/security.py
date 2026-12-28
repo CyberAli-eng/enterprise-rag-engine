@@ -58,31 +58,40 @@ def enforce_rate_limit(request: Request, api_key: str = Depends(verify_api_key))
     log.append(now)
 
 
+def _require_tenant(requested: Optional[str]) -> str:
+    if requested is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="tenant_id is required: this API key is not limited to a single tenant")
+    return requested
+
+
 def authorize_tenant(api_key: str, requested: Optional[str]) -> str:
     """Return the tenant this request may use, or raise 400/403.
 
     Keys listed in API_KEY_TENANTS may only use their own tenants ("*" = all). A key
-    bound to exactly one tenant doesn't need to send tenant_id. Unlisted keys keep the
-    legacy behaviour (any tenant) unless STRICT_TENANT_BINDING is on.
+    bound to exactly one tenant doesn't need to send tenant_id. Unlisted keys may use any
+    tenant unless STRICT_TENANT_BINDING is on.
+
+    There is no fallback tenant: if neither the request nor the key says which tenant to
+    use, the request fails instead of quietly reading or writing somewhere else.
     """
     settings = get_settings()
+    requested = (requested or "").strip() or None
     if not settings.api_key_list:  # no API_KEYS configured (local development)
-        return requested or "default"
+        return _require_tenant(requested)
 
     allowed = settings.api_key_tenants.get(api_key)
     if allowed is None:
         if settings.strict_tenant_binding:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                                 detail="This API key is not bound to any tenant")
-        return requested or "default"
+        return _require_tenant(requested)
 
     if "*" in allowed:
-        return requested or "default"
-    if requested is None:
-        if len(allowed) == 1:
-            return allowed[0]
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="tenant_id is required: this API key can access several tenants")
+        return _require_tenant(requested)
+    if requested is None and len(allowed) == 1:
+        return allowed[0]
+    requested = _require_tenant(requested)
     if requested not in allowed:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                             detail=f"This API key may not access tenant '{requested}'")

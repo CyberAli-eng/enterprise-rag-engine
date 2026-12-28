@@ -56,12 +56,21 @@ def test_multi_tenant_key_must_choose_a_tenant():
 
 def test_wildcard_key_may_use_any_tenant():
     assert authorize_tenant("admin-key", "initech") == "initech"
-    assert authorize_tenant("admin-key", None) == "default"
 
 
-def test_unbound_key_keeps_legacy_behaviour_by_default():
+def test_wildcard_key_must_name_a_tenant():
+    assert _status("admin-key", None) == 400
+
+
+def test_unbound_key_may_use_any_tenant_but_must_name_it():
     assert authorize_tenant("legacy-key", "globex") == "globex"
-    assert authorize_tenant("legacy-key", None) == "default"
+    assert _status("legacy-key", None) == 400
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_blank_tenant_counts_as_missing(blank):
+    assert _status("legacy-key", blank) == 400
+    assert authorize_tenant("acme-key", blank) == "acme"
 
 
 def test_strict_mode_rejects_unbound_keys(monkeypatch):
@@ -75,6 +84,7 @@ def test_without_api_keys_local_dev_is_unrestricted(monkeypatch):
     monkeypatch.setenv("API_KEYS", "")
     get_settings.cache_clear()
     assert authorize_tenant("anonymous", "globex") == "globex"
+    assert _status("anonymous", None) == 400  # still no silent fallback tenant
 
 
 # --- through the HTTP routes --------------------------------------------------
@@ -126,3 +136,19 @@ def test_ingest_without_tenant_uses_the_keys_tenant(client):
     assert resp.status_code == 200
     assert calls["ingest"] == "acme"
     assert resp.json()["tenant_id"] == "acme"
+
+
+def test_query_without_any_tenant_is_rejected_before_retrieval(client):
+    http, calls = client
+    resp = http.post("/query", json={"question": "Leave days?"}, headers={"X-API-Key": "legacy-key"})
+    assert resp.status_code == 400
+    assert "tenant_id" in resp.json()["detail"]
+    assert "query" not in calls
+
+
+def test_ingest_without_any_tenant_is_rejected(client):
+    http, calls = client
+    resp = http.post("/ingest", files={"files": ("a.md", b"hello", "text/markdown")},
+                     headers={"X-API-Key": "legacy-key"})
+    assert resp.status_code == 400
+    assert "ingest" not in calls

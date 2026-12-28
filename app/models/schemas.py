@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 class QueryRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
-    tenant_id: Optional[str] = Field(default=None, description="Scopes retrieval to a tenant's documents")
+    tenant_id: Optional[str] = Field(default=None, description="Tenant whose documents are searched. Required unless the API key is bound to exactly one tenant.")
 
 
 class SourceChunk(BaseModel):

@@ -127,6 +127,10 @@ Or bulk-ingest a folder without going through HTTP:
 python scripts/ingest_cli.py ./sample_docs --tenant-id acme-corp
 ```
 
+Uploading a file again replaces the previous version of that file for that tenant, so answers never mix old and new policies.
+
+> **Upgrading:** versions before this stored documents without a `tenant_id` under a tenant called `default`. Send `tenant_id=default` to keep reading them. With Pinecone, chunks stored by those versions have random ids and aren't replaced automatically; re-create the index and ingest again.
+
 ### Ask a question
 
 ```bash
@@ -149,7 +153,8 @@ STRICT_TENANT_BINDING=true   # reject any key without an entry
 - A key may only ingest into and query its own tenants. Any other `tenant_id` returns **403** before a file is read or a search runs.
 - A key bound to one tenant doesn't need to send `tenant_id`; it's filled in for it.
 - A key bound to several tenants must say which one, or gets **400**. `"*"` means all tenants.
-- Keys without an entry keep the default behaviour unless `STRICT_TENANT_BINDING=true`.
+- `"*"` keys and keys without an entry must always send `tenant_id`, or get **400**. `STRICT_TENANT_BINDING=true` rejects keys without an entry.
+- There is no fallback tenant: a request that forgets its tenant fails instead of returning a plausible answer from someone else's documents.
 
 ### Run tests
 
@@ -182,7 +187,7 @@ Live demo: _add your deployed URL here once hosted_.
 - No API key, database URL, or model credential is ever hardcoded — everything is read from environment variables via `app/config.py`.
 - `.env` is git-ignored; only `.env.example` (placeholders) is committed.
 - CI runs TruffleHog on every push to catch any credential that slips through review.
-- Per-tenant metadata filtering prevents cross-tenant document leakage at the retrieval layer, not just at the application layer. Every search is scoped to exactly one tenant; a request without `tenant_id` uses the `default` tenant, never all tenants.
+- Per-tenant metadata filtering prevents cross-tenant document leakage at the retrieval layer, not just at the application layer. Every search is scoped to exactly one tenant, and a request that doesn't identify one is rejected.
 - **Trust boundary:** by default API keys are service-level, so any valid key may pass any `tenant_id`. That fits a trusted backend calling the engine on behalf of its users. Before giving keys to end customers, [bind them to tenants](#bind-api-keys-to-tenants) with `API_KEY_TENANTS` and turn on `STRICT_TENANT_BINDING`.
 
 ## Roadmap

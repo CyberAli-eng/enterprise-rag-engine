@@ -4,7 +4,6 @@ in them, and return the answer alongside the sources that were used — so
 callers (and end users) can verify claims rather than trust a black box.
 """
 import logging
-from typing import Optional
 
 from langchain_core.prompts import ChatPromptTemplate
 
@@ -37,7 +36,7 @@ def _format_context(chunks) -> str:
     return "\n\n".join(parts)
 
 
-def answer_question(question: str, tenant_id: Optional[str] = None) -> QueryResponse:
+def answer_question(question: str, tenant_id: str) -> QueryResponse:
     settings = get_settings()
     chunks = similarity_search(question, k=settings.retrieval_k, tenant_id=tenant_id)
 

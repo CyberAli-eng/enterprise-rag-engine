@@ -21,7 +21,6 @@ def store(tmp_path, monkeypatch):
                                tenant_id="acme")
     vector_store.add_documents([Document(page_content="Globex pricing: Starter plan", metadata={"source": "globex.md"})],
                                tenant_id="globex")
-    vector_store.add_documents([Document(page_content="Shared handbook", metadata={"source": "default.md"})])
     yield
     get_settings.cache_clear()
     vector_store.get_vector_store.cache_clear()
@@ -36,7 +35,14 @@ def test_each_tenant_only_sees_its_own_documents(store):
     assert _sources(vector_store.similarity_search("leave days", k=5, tenant_id="globex")) == {"globex.md"}
 
 
-def test_missing_tenant_only_sees_the_default_tenant(store):
-    # Ingest stores untagged documents under "default"; search must apply the same rule
-    # instead of searching every tenant's documents.
-    assert _sources(vector_store.similarity_search("leave days", k=5, tenant_id=None)) == {"default.md"}
+@pytest.mark.parametrize("missing", [None, "", "  "])
+def test_search_without_a_tenant_raises(store, missing):
+    # A forgotten tenant must show up as an error, not as a plausible answer from a fallback tenant.
+    with pytest.raises(vector_store.MissingTenantError):
+        vector_store.similarity_search("leave days", k=5, tenant_id=missing)
+
+
+@pytest.mark.parametrize("missing", [None, "", "  "])
+def test_ingest_without_a_tenant_raises(store, missing):
+    with pytest.raises(vector_store.MissingTenantError):
+        vector_store.add_documents([Document(page_content="x", metadata={"source": "x.md"})], tenant_id=missing)
