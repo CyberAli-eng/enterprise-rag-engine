@@ -53,6 +53,9 @@ async def ingest_documents(
         count = await loop.run_in_executor(_ingest_threads, _parse_and_store, uploads, tenant_id)
     except UnreadableDocumentError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except Exception:
+        logger.exception("Failed to ingest document")
+        raise HTTPException(status_code=502, detail="Upstream embedding/vector store request failed")
 
     logger.info("Ingested %d files (%d chunks) for tenant=%s", len(files), count, tenant_id)
     return IngestResponse(documents_ingested=len(files), chunks_created=count, tenant_id=tenant_id)
