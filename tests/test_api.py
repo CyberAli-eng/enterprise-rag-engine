@@ -45,7 +45,7 @@ def test_ingest_returns_json_502_when_upstream_fails(monkeypatch):
     monkeypatch.setattr(routes_ingest, "_parse_and_store", boom)
     resp = client.post(
         "/ingest",
-        files={"files": ("policy.txt", b"policy", "text/plain")},
+        files={"files": ("policy.txt", b"policy", "text/plain")}, data={"tenant_id": "acme"},
         headers={"X-API-Key": "test-key-123"},
     )
     assert resp.status_code == 502
@@ -60,7 +60,7 @@ def test_query_returns_json_502_when_upstream_fails(monkeypatch):
     monkeypatch.setattr(routes_query, "answer_question", boom)
     resp = client.post(
         "/query",
-        json={"question": "What is our refund policy?"},
+        json={"question": "What is our refund policy?", "tenant_id": "acme"},
         headers={"X-API-Key": "test-key-123"},
     )
     assert resp.status_code == 502
