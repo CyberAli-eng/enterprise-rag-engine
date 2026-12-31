@@ -67,8 +67,25 @@ def _get_chroma_store(embeddings) -> VectorStore:
 
 def _get_pinecone_store(embeddings) -> VectorStore:
     from langchain_pinecone import PineconeVectorStore
+    from pinecone import Pinecone
 
-    return PineconeVectorStore(index=_get_pinecone_index(), embedding=embeddings)
+    index = _get_pinecone_index()
+    settings = get_settings()
+    if settings.pinecone_api_key:
+        description = Pinecone(api_key=settings.pinecone_api_key).describe_index(settings.pinecone_index)
+        index_dimension = (
+            description.dimension if hasattr(description, "dimension") else description["dimension"]
+        )
+        embedding_dimension = len(embeddings.embed_query("dimension check"))
+        if index_dimension is not None and index_dimension != embedding_dimension:
+            raise ValueError(
+                f"Pinecone index '{settings.pinecone_index}' has dimension {index_dimension}, "
+                f"but the configured embedding model produces dimension {embedding_dimension}. "
+                "Either configure the matching embedding model for this index, or create a new "
+                "Pinecone index and ingest your documents again."
+            )
+
+    return PineconeVectorStore(index=index, embedding=embeddings)
 
 
 @lru_cache
