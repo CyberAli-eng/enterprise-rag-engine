@@ -1,5 +1,6 @@
 """Uploading a new version of a document replaces the old one, inside one tenant only."""
 import threading
+import time
 
 import pytest
 from langchain_core.documents import Document
@@ -198,6 +199,48 @@ def test_unfinished_upload_is_invisible(store, monkeypatch):
     store.add_documents(_docs("leave.md", "v1 a", "v1 b"), tenant_id="acme")
     store.add_documents(_docs("leave.md", "v2 a", "v2 b"), tenant_id="acme")
     assert seen == [set(), set(), {"v1 a", "v1 b"}, {"v1 a", "v1 b"}]
+
+
+def _slow_searches(monkeypatch, pauses):
+    """Make the next searches pause between reading the upload table and searching."""
+    monkeypatch.setattr(vector_store, "_MAX_TRY_SECONDS", 0.2)
+    chroma = type(vector_store.get_vector_store())
+    search, calls = chroma.similarity_search, []
+
+    def paused(self, *args, **kwargs):
+        calls.append(1)
+        if len(calls) <= pauses:
+            time.sleep(0.3)
+        return search(self, *args, **kwargs)
+
+    monkeypatch.setattr(chroma, "similarity_search", paused)
+    return calls
+
+
+def test_document_is_found_when_its_old_chunks_are_deleted_during_a_slow_search(store, monkeypatch):
+    store.add_documents(_docs("policy.md", "old"), tenant_id="acme")
+    table, document = vector_store._upload_table(), vector_store._document_id("acme", "policy.md")
+    # The new version is already being uploaded when the search reads the table, so the search leaves it out.
+    table.start("batch", "acme", {document: ("new-upload", 1)})
+    store.get_vector_store().add_documents(
+        [Document(page_content="new", metadata={"source": "policy.md", "tenant_id": "acme", "upload_id": "new-upload"})],
+        ids=[vector_store._chunk_id(document, "new-upload", 0)])
+    _slow_searches(monkeypatch, pauses=1)
+
+    def replace_and_clean_up():
+        table.switch("batch")
+        _clean_up_now(store, monkeypatch, store._upload_table_path())
+
+    _during_next_search(store, monkeypatch, replace_and_clean_up)
+    assert _texts(store, "acme") == {"new"}
+
+
+def test_search_fails_instead_of_returning_too_little_when_it_is_always_too_slow(store, monkeypatch):
+    store.add_documents(_docs("policy.md", "old"), tenant_id="acme")
+    calls = _slow_searches(monkeypatch, pauses=100)
+    with pytest.raises(vector_store.SearchTooSlowError):
+        _texts(store, "acme")
+    assert len(calls) == vector_store._SEARCH_ATTEMPTS
 
 
 def test_old_chunks_are_deleted_only_after_the_grace_period(store, monkeypatch):

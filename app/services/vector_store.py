@@ -42,6 +42,12 @@ _WRITE_BATCH_SIZE = 100
 _SEARCH_ATTEMPTS = 4
 _MORE_PER_ATTEMPT = 4
 _MAX_RESULTS = 1000
+# A try that takes longer starts over, because replaced chunks may be deleted while it still needs them.
+_MAX_TRY_SECONDS = uploads.GRACE_SECONDS / 2
+
+
+class SearchTooSlowError(RuntimeError):
+    """Raised when every try took so long that documents could be missing from the results."""
 
 
 class MissingTenantError(ValueError):
@@ -286,18 +292,22 @@ def similarity_search(query: str, k: int, tenant_id: str) -> list[Document]:
 
     Documents are returned in the version that was current when the search started. Chunks of
     uploads that started later are dropped, and since they took the place of others, the search
-    runs again.
+    runs again. It also runs again if it was so slow that older chunks may have been deleted.
     """
     tenant_id = _checked_tenant(tenant_id)
     store, table = get_vector_store(), _upload_table()
     leave_out: set[str] = set()  # uploads that were found although they must not be shown
     replaced: dict[str, str] = {}  # current upload of documents that still have chunks from before v1.2
-    results: list[Document] = []
+    results: Optional[list[Document]] = None
     for attempt in range(_SEARCH_ATTEMPTS):
+        began = time.time()  # the clock that also decides when old chunks are deleted
         last_started = table.last_started()  # before reading `hidden`, so no upload is in neither
         hidden = table.hidden(tenant_id, first=leave_out)
         wanted = max(k, min(k * _MORE_PER_ATTEMPT ** attempt, _MAX_RESULTS))
         found = store.similarity_search(query, k=wanted, filter=_search_filter(tenant_id, hidden, replaced))
+        if time.time() - began > _MAX_TRY_SECONDS:
+            results = None
+            continue
         known = table.uploads_of(
             _document_id(tenant_id, source) for source in {doc.metadata["source"] for doc in found} | set(replaced))
         current = {upload.document: upload.upload_id for upload in known.values() if upload.state == CURRENT}
@@ -319,6 +329,8 @@ def similarity_search(query: str, k: int, tenant_id: str) -> list[Document]:
         if len(results) == len(found) and still_replaced == replaced:
             break
         replaced = still_replaced
+    if results is None:
+        raise SearchTooSlowError(f"The vector store took more than {_MAX_TRY_SECONDS:.0f} seconds to search")
     return results[:k]
 
 
