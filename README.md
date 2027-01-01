@@ -10,7 +10,7 @@ Secure Retrieval-Augmented Generation service that connects unstructured corpora
 
 [![Demo: two tenants ask the same question; only the tenant that owns the document gets an answer](docs/demo.gif)](https://cyberali-eng.github.io/enterprise-rag-engine/#demo)
 
-▶ **[Watch the 2-minute demo with voice-over](https://cyberali-eng.github.io/enterprise-rag-engine/#demo)** · [Project page & API docs](https://cyberali-eng.github.io/enterprise-rag-engine/) · [Write-up on DEV](https://dev.to/cyberalieng/multi-tenant-rag-stop-one-customers-documents-leaking-into-anothers-answers-4i3h)
+▶ **[Watch the 2-minute demo with voice-over](https://cyberali-eng.github.io/enterprise-rag-engine/#demo)** · [Project page & API docs](https://cyberali-eng.github.io/enterprise-rag-engine/) · Write-ups on DEV: [keeping tenants apart](https://dev.to/cyberalieng/multi-tenant-rag-stop-one-customers-documents-leaking-into-anothers-answers-4i3h), [the hole a reader found](https://dev.to/cyberalieng/a-reader-found-a-hole-in-my-multi-tenant-rag-heres-the-fix-1opf), [replacing documents safely](https://dev.to/cyberalieng/replacing-a-document-in-your-rag-app-is-a-race-i-lost-it-three-times-1fdj)
 
 ## Why this exists
 
