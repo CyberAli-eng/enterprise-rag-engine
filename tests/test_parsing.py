@@ -1,5 +1,8 @@
 """Text extraction from uploaded files."""
 import io
+import json
+import subprocess
+import sys
 import time
 import zipfile
 
@@ -175,3 +178,13 @@ def test_broken_characters_in_a_pdf_are_replaced(monkeypatch):
                         lambda *a, **k: parsing.subprocess.CompletedProcess(a, 0, output, b""))
     (doc,) = parse_document("a.pdf", b"")
     assert doc.page_content == "24 days ?"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the memory limit only applies on Linux")
+def test_file_that_needs_too_much_memory_is_stopped():
+    # Stands in for a hostile file: an extractor that asks for twice the allowed memory.
+    script = ("from app.services import extract\n"
+              "extract.EXTRACTORS['.pdf'] = lambda raw: bytearray(2 * extract.MAX_MEMORY_BYTES)\n"
+              "extract.main()")
+    done = subprocess.run([sys.executable, "-c", script, ".pdf"], input=b"", capture_output=True, check=True)
+    assert json.loads(done.stdout) == {"error": "needs too much memory to read"}
