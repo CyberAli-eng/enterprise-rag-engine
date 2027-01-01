@@ -22,12 +22,13 @@ import uuid
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
+from typing import Optional
 
 from langchain_core.documents import Document
 from langchain_core.vectorstores import VectorStore
 
 from app.config import get_settings
-from app.services import uploads
+from app.services import pinecone_writes, uploads
 from app.services.embeddings import get_embeddings
 from app.services.uploads import CURRENT, DELETED, MAX_HIDDEN, UploadTable
 
@@ -111,7 +112,7 @@ def _get_pinecone_index():
             spec=ServerlessSpec(cloud=settings.pinecone_cloud, region=settings.pinecone_region),
         )
 
-    return pc.Index(settings.pinecone_index)
+    return pc.Index(settings.pinecone_index, pool_threads=pinecone_writes.POOL_THREADS)
 
 
 def _checked_tenant(tenant_id: str) -> str:
@@ -214,10 +215,15 @@ def add_documents(documents: list[Document], tenant_id: str) -> int:
     table.start(batch, tenant_id, {document: (upload_ids[document], count)
                                    for document, count in chunk_counts.items()})
     try:
+        last_write = None
         for start in range(0, len(ids), _WRITE_BATCH_SIZE):
             end = start + _WRITE_BATCH_SIZE
-            store.add_documents(stamped[start:end], ids=ids[start:end])
+            last_write = _store_chunks(store, stamped[start:end], ids[start:end])
             table.keep_alive(batch)
+        if last_write and not pinecone_writes.wait_until_searchable(_get_pinecone_index(), last_write):
+            # Switch anyway: failing would only make the client upload the same chunks again.
+            logger.warning("Pinecone stored an upload, but it may not be searchable yet. "
+                           "Until it is, its documents can be missing from answers.")
         table.switch(batch, untracked=older_uploads)
     except BaseException:  # also when a script is stopped with Ctrl-C
         _abandon(table, batch)
@@ -230,6 +236,14 @@ def add_documents(documents: list[Document], tenant_id: str) -> int:
     except Exception:
         logger.exception("Could not delete old chunks; the next upload tries again")
     return len(ids)
+
+
+def _store_chunks(store: VectorStore, chunks: list[Document], ids: list[str]) -> Optional[pinecone_writes.Write]:
+    """Store chunks. Returns the write to wait for, if searches may not include it right away."""
+    if get_settings().vector_store == "pinecone":
+        return pinecone_writes.write(_get_pinecone_index(), get_embeddings(), chunks, ids)
+    store.add_documents(chunks, ids=ids)
+    return None
 
 
 def _abandon(table: UploadTable, batch: str) -> None:
