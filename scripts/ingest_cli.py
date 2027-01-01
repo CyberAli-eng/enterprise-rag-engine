@@ -14,9 +14,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.config import get_settings  # noqa: E402
 from app.services.chunking import chunk_documents  # noqa: E402
 from app.services.parsing import SUPPORTED_EXTENSIONS, UnreadableDocumentError, parse_document  # noqa: E402
-from app.services.vector_store import add_documents  # noqa: E402
+from app.services.vector_store import add_documents, wait_and_clean_up  # noqa: E402
 
 
 def main() -> None:
@@ -45,8 +46,14 @@ def main() -> None:
         return
 
     chunks = chunk_documents(documents)
-    count = add_documents(chunks, tenant_id=args.tenant_id)
-    print(f"Ingested {file_count} files -> {count} chunks (tenant={args.tenant_id})")
+    try:
+        count = add_documents(chunks, tenant_id=args.tenant_id)
+        print(f"Ingested {file_count} files -> {count} chunks (tenant={args.tenant_id})")
+    finally:
+        if get_settings().vector_store == "pinecone":
+            # A server elsewhere has its own upload table, so it would keep showing what this replaced.
+            print("Deleting replaced versions. This can take a minute.", flush=True)
+            wait_and_clean_up()
 
 
 if __name__ == "__main__":

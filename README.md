@@ -129,7 +129,13 @@ python scripts/ingest_cli.py ./sample_docs/globex --tenant-id globex
 
 Supported files: `.txt`, `.md`, `.pdf` and `.docx`, up to 5 MB each and 20 files per request. PDF answers cite the page number. Scanned PDFs need OCR first, and password-protected files are rejected. PDF and DOCX files are read in a separate process that is stopped after 30 seconds. On Linux, including the Docker image, it may also use at most 512 MB of memory; Windows and macOS have no memory limit.
 
-Uploading a file again replaces the previous version of that file for that tenant, so answers don't mix old and new policies. If an upload fails, the previous version stays.
+Uploading a file again replaces the previous version of that file for that tenant, so answers don't mix old and new policies. Searches keep using the previous version until the new one is completely stored, then switch in one step. If an upload fails, the previous version stays. The server deletes replaced text within about two minutes.
+
+Which version is current is recorded in a small SQLite file, `uploads.db`, next to the Chroma data (change it with `UPLOAD_TABLE_PATH`). If the file is lost, no documents are lost, but old and new versions can both show up until the next upload of that document.
+
+> **Several servers on one Pinecone index:** each has its own file for now, so after an upload the other servers can show both versions for a minute or two. If two servers upload the same document at the same moment, both versions can stay until its next upload.
+
+> **Upgrading to 1.2:** documents stay searchable. The server now needs a folder it can write to, also with Pinecone; set `UPLOAD_TABLE_PATH` if the default doesn't work. Don't run 1.1 and 1.2 on the same data at the same time. If you go back to 1.1 and then return to 1.2, delete `uploads.db` first, or documents you uploaded in between can stay hidden.
 
 > **Upgrading to 1.1:** earlier versions stored documents without a `tenant_id` under a tenant called `default`. Send `tenant_id=default` to keep reading them. Two cases aren't replaced automatically, so ingest them into a fresh collection or index: Pinecone chunks (they have random ids), and files the CLI loaded from subfolders (now named by path, such as `hr/leave.md`, instead of `leave.md`).
 

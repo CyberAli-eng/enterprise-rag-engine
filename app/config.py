@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     pinecone_region: str = "us-east-1"
     chroma_persist_dir: str = "./chroma_db"
     chroma_collection: str = "enterprise_docs"
+    # SQLite file that records which upload of each document is current.
+    # Default: uploads.db inside CHROMA_PERSIST_DIR, also when using Pinecone.
+    upload_table_path: str = ""
 
     # --- Chunking ---
     chunk_size: int = 1000
