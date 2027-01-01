@@ -24,6 +24,7 @@ app.add_middleware(
     allow_origins=settings.allowed_origin_list,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
+    expose_headers=["Retry-After"],  # browsers hide it from other origins otherwise
 )
 
 app.include_router(routes_health.router)
