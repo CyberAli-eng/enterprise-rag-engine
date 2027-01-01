@@ -41,7 +41,7 @@ app = FastAPI(
     title=settings.app_name,
     description="Secure Retrieval-Augmented Generation engine for connecting "
     "unstructured corporate data to LLMs.",
-    version="1.1.2",
+    version="1.2.0",
     lifespan=_lifespan,
 )
 
