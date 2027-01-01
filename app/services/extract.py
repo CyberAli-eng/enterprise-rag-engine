@@ -14,6 +14,8 @@ from collections.abc import Iterator
 MAX_PDF_PAGES = 500
 MAX_TEXT_CHARS = 5_000_000
 MAX_UNPACKED_BYTES = 50 * 1024 * 1024
+# Long everyday files (500 pages) need about 100 MB, so this leaves plenty of room.
+MAX_MEMORY_BYTES = 512 * 1024 * 1024
 _MAX_TABLE_DEPTH = 5
 
 Page = tuple[int | None, str]
@@ -73,11 +75,25 @@ def _docx_lines(container, depth: int = 0) -> Iterator[str]:
 EXTRACTORS = {".pdf": extract_pdf, ".docx": extract_docx}
 
 
+def _limit_memory() -> None:
+    """Make allocations beyond the limit fail. Only Linux enforces this reliably."""
+    if sys.platform != "linux":
+        return
+    import resource
+
+    _, hard = resource.getrlimit(resource.RLIMIT_AS)
+    limit = MAX_MEMORY_BYTES if hard == resource.RLIM_INFINITY else min(MAX_MEMORY_BYTES, hard)
+    resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
+
 def main() -> None:
+    _limit_memory()
     try:
         result: dict[str, object] = {"pages": EXTRACTORS[sys.argv[1]](sys.stdin.buffer.read())}
     except ExtractionError as exc:
         result = {"error": str(exc)}
+    except MemoryError:
+        result = {"error": "needs too much memory to read"}
     json.dump(result, sys.stdout)
 
 

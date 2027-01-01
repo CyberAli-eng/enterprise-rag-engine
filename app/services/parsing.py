@@ -2,7 +2,7 @@
 Turns an uploaded file into documents ready for chunking.
 
 Uploads are untrusted. PDF and DOCX files are read in a separate process with a time limit
-(see extract.py), which also caps page count, unpacked size and text length. Anything that
+(see extract.py), which also caps page count, unpacked size, text length and, on Linux, memory. Anything that
 can't be read raises UnreadableDocumentError with a message that is safe to show to the caller.
 """
 import json
@@ -71,7 +71,7 @@ def _extract_in_subprocess(filename: str, extension: str, raw: bytes) -> list[Pa
     if done.returncode != 0:  # the libraries raise many error types on damaged files
         reason = done.stderr.decode(errors="replace").strip().splitlines()[-1:]
         logger.warning("Could not parse %s: %s", filename, reason)
-        raise UnreadableDocumentError(f"{filename} could not be read. The file may be damaged")
+        raise UnreadableDocumentError(f"{filename} could not be read. The file may be damaged or need too much memory")
 
     result = json.loads(done.stdout)
     if "error" in result:
