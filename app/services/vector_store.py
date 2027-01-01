@@ -17,27 +17,30 @@ on which one is active.
 import hashlib
 import json
 import logging
-import threading
+import time
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections import Counter
 from functools import lru_cache
+from pathlib import Path
 
 from langchain_core.documents import Document
 from langchain_core.vectorstores import VectorStore
 
 from app.config import get_settings
+from app.services import uploads
 from app.services.embeddings import get_embeddings
-
+from app.services.uploads import CURRENT, DELETED, MAX_HIDDEN, UploadTable
 
 logger = logging.getLogger(__name__)
 
 # Below every backend's limit (Chroma's depends on the SQLite build and can be as low as 166).
 _WRITE_BATCH_SIZE = 100
 
-# Uploads of the same document must not overlap. A fixed set of locks shared by hash keeps
-# memory bounded; unrelated documents only occasionally wait for each other.
-_document_locks = [threading.Lock() for _ in range(64)]
+# A search that finds chunks it must not show leaves them out and tries again.
+# Each try asks for more results, because it may find even more of them.
+_SEARCH_ATTEMPTS = 4
+_MORE_PER_ATTEMPT = 4
+_MAX_RESULTS = 1000
 
 
 class MissingTenantError(ValueError):
@@ -117,83 +120,205 @@ def _checked_tenant(tenant_id: str) -> str:
     return tenant_id
 
 
-def _chunk_id_prefix(tenant_id: str, source: str) -> str:
+def _document_id(tenant_id: str, source: str) -> str:
     # JSON keeps the pair unambiguous: ("a", "b/c") and ("a/b", "c") must not collide.
-    return hashlib.sha256(json.dumps([tenant_id, source]).encode()).hexdigest()[:32] + "#"
+    return hashlib.sha256(json.dumps([tenant_id, source]).encode()).hexdigest()[:32]
+
+
+def _chunk_id(document: str, upload_id: str, number: int) -> str:
+    return f"{document}#{upload_id}-{number}"
+
+
+def _group_by_upload(chunk_ids: set[str]) -> tuple[list[tuple[str, str, int, int]], list[str]]:
+    """Split chunk ids into uploads, as (document, upload id, first chunk, chunk count), and ids from before v1.1."""
+    numbers: dict[tuple[str, str], list[int]] = {}
+    random_ids = []
+    for chunk_id in sorted(chunk_ids):
+        document, _, rest = chunk_id.partition("#")
+        upload_id, _, number = rest.rpartition("-")
+        if upload_id and number.isdecimal():
+            # These don't always start at 0: v1.1 counted on through all documents uploaded together.
+            numbers.setdefault((document, upload_id), []).append(int(number))
+        else:
+            random_ids.append(chunk_id)
+    return [(document, upload_id, min(found), max(found) - min(found) + 1)
+            for (document, upload_id), found in numbers.items()], random_ids
+
+
+def _upload_table_path() -> Path:
+    settings = get_settings()
+    return Path(settings.upload_table_path or Path(settings.chroma_persist_dir) / "uploads.db").resolve()
+
+
+def _upload_table() -> UploadTable:
+    settings = get_settings()
+    name = settings.pinecone_index if settings.vector_store == "pinecone" else settings.chroma_collection
+    return UploadTable(_upload_table_path(), f"{settings.vector_store}:{name}")
 
 
 def _existing_chunk_ids(store: VectorStore, tenant_id: str, source: str) -> set[str]:
-    """Ids of the chunks currently stored for one document of one tenant."""
+    """Ids of all chunks stored for one document of one tenant, from any upload."""
     if get_settings().vector_store == "pinecone":
         # Serverless indexes can list ids by prefix but can't filter deletes by metadata.
-        pages = _get_pinecone_index().list(prefix=_chunk_id_prefix(tenant_id, source))
+        pages = _get_pinecone_index().list(prefix=f"{_document_id(tenant_id, source)}#")
         return {chunk_id for page in pages for chunk_id in page}
     where = {"$and": [{"tenant_id": tenant_id}, {"source": source}]}
     return set(store.get(where=where, include=[])["ids"])  # type: ignore[attr-defined]
 
 
-@contextmanager
-def _locked(prefixes: list[str]) -> Iterator[None]:
-    """Hold the locks for some documents, always in the same order so uploads can't deadlock."""
-    held = [_document_locks[i] for i in sorted({int(p[:8], 16) % len(_document_locks) for p in prefixes})]
-    for lock in held:
-        lock.acquire()
-    try:
-        yield
-    finally:
-        for lock in held:
-            lock.release()
-
-
 def _delete(store: VectorStore, ids: list[str]) -> None:
     for start in range(0, len(ids), _WRITE_BATCH_SIZE):
-        store.delete(ids=ids[start:start + _WRITE_BATCH_SIZE])
+        batch = ids[start:start + _WRITE_BATCH_SIZE]
+        if get_settings().vector_store == "chroma":  # it logs a warning for every id that is already gone
+            batch = store.get(ids=batch, include=[])["ids"]  # type: ignore[attr-defined]
+        if batch:
+            store.delete(ids=batch)
 
 
 def add_documents(documents: list[Document], tenant_id: str) -> int:
     """Embed and store chunks for one tenant, replacing older versions of the same documents.
 
-    A document is identified by its tenant and `source`. Every upload gets new chunk ids, and
-    the old chunks are deleted only once all new ones are stored, so a failed upload leaves the
-    previous version as it was. Uploads of the same document wait for each other within one
-    process; two processes uploading it at the same moment can leave both versions stored until
-    the next upload.
+    A document is identified by its tenant and `source`. Searches keep using the previous version
+    until all new chunks are stored, then switch to the new one in a single step. If the upload
+    fails, they stay on the previous version. When uploads of one document overlap, the one that
+    started last wins.
+
+    Servers that share a vector store must share the upload table too. With separate tables, both
+    versions show up until the replaced one is deleted, and after uploads that overlap, until the
+    next upload of that document.
     """
     tenant_id = _checked_tenant(tenant_id)
     if not documents:
         return 0
-    store = get_vector_store()
+    store, table = get_vector_store(), _upload_table()
 
-    upload_id = uuid.uuid4().hex
-    stamped, ids, sources = [], [], set()
-    for position, doc in enumerate(documents):
+    sources = {doc.metadata.get("source", "unknown") for doc in documents}
+    # Each document gets its own upload id, because each is replaced on its own later.
+    upload_ids = {_document_id(tenant_id, source): uuid.uuid4().hex for source in sources}
+    stamped, ids = [], []
+    chunk_counts: Counter[str] = Counter()
+    for doc in documents:
         source = doc.metadata.get("source", "unknown")
-        sources.add(source)
-        stamped.append(Document(page_content=doc.page_content,
-                                metadata={**doc.metadata, "source": source, "tenant_id": tenant_id}))
-        ids.append(f"{_chunk_id_prefix(tenant_id, source)}{upload_id}-{position}")
+        document = _document_id(tenant_id, source)
+        metadata = {**doc.metadata, "source": source, "tenant_id": tenant_id, "upload_id": upload_ids[document]}
+        stamped.append(Document(page_content=doc.page_content, metadata=metadata))
+        ids.append(_chunk_id(document, upload_ids[document], chunk_counts[document]))
+        chunk_counts[document] += 1
 
-    with _locked([_chunk_id_prefix(tenant_id, source) for source in sources]):
-        previous: set[str] = set().union(*(_existing_chunk_ids(store, tenant_id, source) for source in sources))
-        try:
-            for start in range(0, len(ids), _WRITE_BATCH_SIZE):
-                end = start + _WRITE_BATCH_SIZE
-                store.add_documents(stamped[start:end], ids=ids[start:end])
-        except Exception:
-            _discard_failed_upload(store, ids)
-            raise
-        _delete(store, sorted(previous))
+    # List older chunks before writing anything. If this came later, two servers with separate tables
+    # could each find, and delete, the other's new upload.
+    older = {chunk_id for source in sources for chunk_id in _existing_chunk_ids(store, tenant_id, source)}
+    older_uploads, random_ids = _group_by_upload(older)
+
+    batch = uuid.uuid4().hex
+    table.start(batch, tenant_id, {document: (upload_ids[document], count)
+                                   for document, count in chunk_counts.items()})
+    try:
+        for start in range(0, len(ids), _WRITE_BATCH_SIZE):
+            end = start + _WRITE_BATCH_SIZE
+            store.add_documents(stamped[start:end], ids=ids[start:end])
+            table.keep_alive(batch)
+        table.switch(batch, untracked=older_uploads)
+    except BaseException:  # also when a script is stopped with Ctrl-C
+        _abandon(table, batch)
+        raise
+
+    # The new version is live, so a problem from here on must not report the upload as failed.
+    try:
+        _delete(store, random_ids)  # not part of any upload, so the table can't keep them for a while
+        clean_up()
+    except Exception:
+        logger.exception("Could not delete old chunks; the next upload tries again")
     return len(ids)
 
 
-def _discard_failed_upload(store: VectorStore, ids: list[str]) -> None:
+def _abandon(table: UploadTable, batch: str) -> None:
     try:
-        _delete(store, ids)
-    except Exception:  # keep the original error; the next upload of this document cleans up
-        logger.exception("Could not remove the chunks of a failed upload")
+        table.abandon(batch)
+    except Exception:  # keep the original error; an upload without progress is given up later
+        logger.exception("Could not mark a failed upload")
+
+
+def clean_up() -> None:
+    """Delete the chunks of replaced and failed uploads once no search can be using them."""
+    table = _upload_table()
+    for upload in table.expired():
+        try:
+            _delete(get_vector_store(), [_chunk_id(upload.document, upload.upload_id, number)
+                                         for number in range(upload.first_chunk, upload.first_chunk + upload.chunks)])
+            table.chunks_deleted(upload)
+        except Exception:  # one upload that can't be deleted must not keep the others stored
+            logger.exception("Could not delete the chunks of an old upload; trying again later")
+
+
+def wait_and_clean_up() -> None:
+    """Wait until replaced uploads can be deleted, then delete them. For scripts that end after an upload."""
+    if _upload_table().has_replaced():
+        time.sleep(uploads.GRACE_SECONDS + 1)
+        clean_up()
+
+
+def check_upload_table() -> None:
+    """Fail with a clear message if the upload table can't be used."""
+    try:
+        _upload_table()
+    except Exception as exc:
+        raise RuntimeError(f"Can't open the upload table at {_upload_table_path()}. Set UPLOAD_TABLE_PATH to a "
+                           "file in a folder this app can write to.") from exc
 
 
 def similarity_search(query: str, k: int, tenant_id: str) -> list[Document]:
-    """Search within exactly one tenant. A missing tenant is an error, never a wider search."""
-    filter_ = {"tenant_id": _checked_tenant(tenant_id)}
-    return get_vector_store().similarity_search(query, k=k, filter=filter_)
+    """Search within exactly one tenant. A missing tenant is an error, never a wider search.
+
+    Documents are returned in the version that was current when the search started. Chunks of
+    uploads that started later are dropped, and since they took the place of others, the search
+    runs again.
+    """
+    tenant_id = _checked_tenant(tenant_id)
+    store, table = get_vector_store(), _upload_table()
+    leave_out: set[str] = set()  # uploads that were found although they must not be shown
+    replaced: dict[str, str] = {}  # current upload of documents that still have chunks from before v1.2
+    results: list[Document] = []
+    for attempt in range(_SEARCH_ATTEMPTS):
+        last_started = table.last_started()  # before reading `hidden`, so no upload is in neither
+        hidden = table.hidden(tenant_id, first=leave_out)
+        wanted = max(k, min(k * _MORE_PER_ATTEMPT ** attempt, _MAX_RESULTS))
+        found = store.similarity_search(query, k=wanted, filter=_search_filter(tenant_id, hidden, replaced))
+        known = table.uploads_of(
+            _document_id(tenant_id, source) for source in {doc.metadata["source"] for doc in found} | set(replaced))
+        current = {upload.document: upload.upload_id for upload in known.values() if upload.state == CURRENT}
+        still_replaced = {source: current.get(_document_id(tenant_id, source), "") for source in replaced}
+        results = []
+        for doc in found:
+            source, upload_id = doc.metadata["source"], doc.metadata.get("upload_id")
+            current_id = current.get(_document_id(tenant_id, source))
+            upload = known.get(upload_id or "")
+            if upload_id is None and current_id:
+                still_replaced[source] = current_id
+            elif upload is None:  # from a server with its own table, or the table was lost
+                results.append(doc)
+            elif (upload.id > last_started or upload.state == DELETED
+                  or (len(hidden) == MAX_HIDDEN and upload.state != CURRENT)):
+                leave_out.add(upload.upload_id)
+            else:  # was current when the search started; its chunks are kept for a while if it no longer is
+                results.append(doc)
+        if len(results) == len(found) and still_replaced == replaced:
+            break
+        replaced = still_replaced
+    return results[:k]
+
+
+def _search_filter(tenant_id: str, hidden: list[str], replaced: dict[str, str]) -> dict:
+    """Match one tenant, without hidden uploads and without old chunks of `replaced` documents."""
+    tenant = {"tenant_id": tenant_id}
+    conditions: list[dict] = []
+    if hidden:
+        not_hidden: dict = {"upload_id": {"$nin": hidden}}
+        if get_settings().vector_store == "pinecone":
+            # Chroma's $nin also matches chunks without an upload id. Pinecone doesn't promise that.
+            not_hidden = {"$or": [not_hidden, {"upload_id": {"$exists": False}}]}
+        conditions.append(not_hidden)
+    if replaced:
+        conditions.append({"$or": [{"source": {"$nin": sorted(replaced)}},
+                                   {"upload_id": {"$in": sorted(replaced.values())}}]})
+    return {"$and": [tenant, *conditions]} if conditions else tenant
