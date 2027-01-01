@@ -66,3 +66,8 @@ def test_query_returns_json_502_when_upstream_fails(monkeypatch):
     assert resp.status_code == 502
     assert resp.json() == {"detail": "Upstream LLM/vector store request failed"}
     assert "secret" not in resp.text
+
+
+def test_browser_apps_can_read_retry_after():
+    resp = client.get("/health", headers={"Origin": "https://app.example"})
+    assert resp.headers["Access-Control-Expose-Headers"] == "Retry-After"
