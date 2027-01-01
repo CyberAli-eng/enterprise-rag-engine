@@ -9,6 +9,8 @@ Rate limiting: a lightweight in-memory sliding-window limiter keyed by API
 key (or client IP as a fallback). Good enough for a single-instance
 deployment; swap for Redis-backed limiting if you scale horizontally.
 """
+import hashlib
+import logging
 import math
 import time
 from collections import defaultdict, deque
@@ -19,6 +21,7 @@ from fastapi.security import APIKeyHeader
 
 from app.config import get_settings
 
+logger = logging.getLogger(__name__)
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 _request_log: dict[str, deque] = defaultdict(deque)
@@ -88,6 +91,12 @@ def authorize_tenant(api_key: str, requested: Optional[str]) -> str:
     allowed = settings.api_key_tenants.get(api_key)
     if allowed is None:
         if settings.strict_tenant_binding:
+            key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:8]
+            logger.warning(
+                "Refused tenant access for unbound key=%s tenant=%r",
+                key_hash,
+                requested,
+            )
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                                 detail="This API key is not bound to any tenant")
         return _require_tenant(requested)
@@ -98,6 +107,12 @@ def authorize_tenant(api_key: str, requested: Optional[str]) -> str:
         return allowed[0]
     requested = _require_tenant(requested)
     if requested not in allowed:
+        key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:8]
+        logger.warning(
+            "Refused tenant access for key=%s tenant=%r",
+            key_hash,
+            requested,
+        )
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                             detail=f"This API key may not access tenant '{requested}'")
     return requested

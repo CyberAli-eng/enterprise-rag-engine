@@ -195,3 +195,37 @@ def test_rate_limit_retry_after_when_limit_is_zero(client, monkeypatch):
                      headers={"X-API-Key": "acme-key"})
     assert resp.status_code == 429
     assert resp.headers.get("Retry-After") == "60"
+
+
+def test_refused_tenant_access_logs_warning_without_key(caplog):
+    import hashlib
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="app.core.security"):
+        assert authorize_tenant("acme-key", "acme") == "acme"
+    assert caplog.records == []
+
+    acme_hash = hashlib.sha256(b"acme-key").hexdigest()[:8]
+    with caplog.at_level(logging.WARNING, logger="app.core.security"):
+        assert _status("acme-key", "globex\nfake") == 403
+    assert len(caplog.records) == 1
+    msg = caplog.records[0].getMessage()
+    assert acme_hash in msg
+    assert "'globex\\nfake'" in msg
+    assert "acme-key" not in msg
+
+
+def test_strict_unbound_key_logs_warning_without_key(monkeypatch, caplog):
+    import hashlib
+    import logging
+
+    monkeypatch.setenv("STRICT_TENANT_BINDING", "true")
+    get_settings.cache_clear()
+    legacy_hash = hashlib.sha256(b"legacy-key").hexdigest()[:8]
+    with caplog.at_level(logging.WARNING, logger="app.core.security"):
+        assert _status("legacy-key", "globex") == 403
+    assert len(caplog.records) == 1
+    msg = caplog.records[0].getMessage()
+    assert legacy_hash in msg
+    assert "'globex'" in msg
+    assert "legacy-key" not in msg
