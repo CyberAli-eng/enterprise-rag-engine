@@ -14,6 +14,10 @@ from app.services.vector_store import similarity_search
 
 logger = logging.getLogger(__name__)
 
+
+class LLMProviderError(RuntimeError):
+    """The LLM provider call failed; the provider's own message is not included."""
+
 _SYSTEM_PROMPT = """You are an enterprise knowledge assistant. Answer the \
 user's question using ONLY the provided context. If the context does not \
 contain the answer, say you don't have enough information — never invent \
@@ -55,9 +59,16 @@ def answer_question(question: str, tenant_id: str) -> QueryResponse:
     try:
         result = chain.invoke({"context": context, "question": question})
         answer_text = result.content if hasattr(result, "content") else str(result)
-    except Exception:
-        logger.exception("LLM call failed while answering question")
-        raise
+    except Exception as exc:
+        # Provider error text can repeat request content, so log metadata only.
+        logger.error(
+            "LLM call failed provider=%s error_type=%s status_code=%s request_id=%s",
+            settings.llm_provider,
+            type(exc).__name__,
+            getattr(exc, "status_code", None),
+            getattr(exc, "request_id", None),
+        )
+        raise LLMProviderError("The LLM provider request failed") from None
 
     sources = [
         SourceChunk(
