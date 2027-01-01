@@ -131,6 +131,8 @@ Supported files: `.txt`, `.md`, `.pdf` and `.docx`, up to 5 MB each and 20 files
 
 Uploading a file again replaces the previous version of that file for that tenant, so answers don't mix old and new policies. Searches keep using the previous version until the new one is completely stored, then switch in one step. If an upload fails, the previous version stays. The server deletes replaced text within about two minutes.
 
+Pinecone needs a moment before new text can be searched, normally a few seconds. An upload waits for that before it switches, so the request takes longer. After 30 seconds it switches anyway, and the document can be missing from answers until Pinecone catches up.
+
 Which version is current is recorded in a small SQLite file, `uploads.db`, next to the Chroma data (change it with `UPLOAD_TABLE_PATH`). If the file is lost, no documents are lost, but old and new versions can both show up until the next upload of that document.
 
 > **Several servers on one Pinecone index:** each has its own file for now, so after an upload the other servers can show both versions for a minute or two. If two servers upload the same document at the same moment, both versions can stay until its next upload.

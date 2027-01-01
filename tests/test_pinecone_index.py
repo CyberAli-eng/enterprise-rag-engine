@@ -34,7 +34,7 @@ class _FakePinecone:
     def delete_index(self, name):
         self.deleted.append(name)
 
-    def Index(self, name):
+    def Index(self, name, **kwargs):
         return name
 
 
