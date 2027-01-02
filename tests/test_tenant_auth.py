@@ -12,6 +12,7 @@ from app.core import security
 from app.core.security import authorize_tenant
 from app.main import app
 from app.models.schemas import QueryResponse
+from app.services.vector_store import Stored
 
 BINDINGS = {"acme-key": ["acme"], "multi-key": ["acme", "globex"], "admin-key": ["*"]}
 
@@ -101,7 +102,7 @@ def client(monkeypatch):
 
     def fake_add(chunks, tenant_id=None):
         calls["ingest"] = tenant_id
-        return len(chunks)
+        return Stored(len(chunks), {chunk.metadata["source"]: "id" for chunk in chunks})
 
     monkeypatch.setattr(routes_query, "answer_question", fake_answer)
     monkeypatch.setattr(routes_ingest, "add_documents", fake_add)

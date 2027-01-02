@@ -12,6 +12,7 @@ class SourceChunk(BaseModel):
     source: str
     snippet: str
     page: Optional[int] = Field(default=None, description="Page number, for PDF sources")
+    upload_id: Optional[str] = Field(default=None, description="The upload this text came from, as returned by /ingest. Missing for documents stored before v1.1.")
 
 
 class QueryResponse(BaseModel):
@@ -19,10 +20,17 @@ class QueryResponse(BaseModel):
     sources: list[SourceChunk]
 
 
+class IngestedFile(BaseModel):
+    source: str
+    upload_id: str = Field(..., description="Changes with every upload, and is returned with each answer that uses it.")
+    pages_without_text: list[int] = Field(..., description="PDF pages that can't be searched, for example because they are scans.")
+
+
 class IngestResponse(BaseModel):
     documents_ingested: int
     chunks_created: int
     tenant_id: str
+    files: list[IngestedFile]
 
 
 class HealthResponse(BaseModel):

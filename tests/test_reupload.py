@@ -38,6 +38,16 @@ def test_reupload_replaces_the_old_version(store):
     assert _texts(store, "acme") == {"26 days"}
 
 
+def test_answers_can_be_traced_to_the_upload_they_came_from(store):
+    first = store.add_documents(_docs("policy.md", "old 1", "old 2"), tenant_id="acme")
+    second = store.add_documents(_docs("policy.md", "new 1", "new 2"), tenant_id="acme")
+    other = store.add_documents(_docs("policy.md", "other"), tenant_id="globex")
+    assert [first.chunks, second.chunks, other.chunks] == [2, 2, 1]
+    assert len({stored.upload_ids["policy.md"] for stored in (first, second, other)}) == 3
+    found = store.similarity_search("anything", k=10, tenant_id="acme")
+    assert {doc.metadata["upload_id"] for doc in found} == {second.upload_ids["policy.md"]}
+
+
 def test_shorter_new_version_leaves_no_old_chunks_behind(store):
     store.add_documents(_docs("leave.md", "old 1", "old 2", "old 3"), tenant_id="acme")
     store.add_documents(_docs("leave.md", "new 1"), tenant_id="acme")
@@ -480,7 +490,7 @@ def test_untracked_old_chunks_that_could_not_be_deleted_stay_hidden(store, monke
 
     with monkeypatch.context() as m:
         m.setattr(store.get_vector_store(), "delete", broken)
-        assert store.add_documents(_docs("leave.md", "new"), tenant_id="acme") == 1
+        assert store.add_documents(_docs("leave.md", "new"), tenant_id="acme").chunks == 1
     assert len(_stored(store)) == 9
     assert [d.page_content for d in store.similarity_search("leave", k=1, tenant_id="acme")] == ["new"]
 
@@ -496,6 +506,6 @@ def test_cleaning_up_removes_what_a_failed_upload_left_behind(store, monkeypatch
 def test_upload_larger_than_chromas_batch_limit(store):
     limit = store.get_vector_store()._client.get_max_batch_size()
     chunks = _docs("big.txt", *(f"chunk {i}" for i in range(limit + 1)))
-    assert store.add_documents(chunks, tenant_id="acme") == limit + 1
+    assert store.add_documents(chunks, tenant_id="acme").chunks == limit + 1
     store.add_documents(_docs("big.txt", "small now"), tenant_id="acme")
     assert _texts(store, "acme") == {"small now"}

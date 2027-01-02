@@ -40,7 +40,7 @@ def pinecone(tmp_path, monkeypatch):
 
 def _upload(*texts, source="leave.md", tenant="acme"):
     return vector_store.add_documents(
-        [Document(page_content=text, metadata={"source": source}) for text in texts], tenant_id=tenant)
+        [Document(page_content=text, metadata={"source": source}) for text in texts], tenant_id=tenant).chunks
 
 
 def _texts(tenant="acme"):
