@@ -129,7 +129,7 @@ python scripts/ingest_cli.py ./sample_docs/globex --tenant-id globex
 
 Supported files: `.txt`, `.md`, `.pdf` and `.docx`, up to 5 MB each and 20 files per request. PDF answers cite the page number. Scanned PDFs need OCR first: a file without any text is rejected, and if only some pages have no text, the response lists them in `pages_without_text`. Password-protected files are rejected. PDF and DOCX files are read in a separate process that is stopped after 30 seconds. On Linux, including the Docker image, it may also use at most 512 MB of memory; Windows and macOS have no memory limit.
 
-Uploading a file again replaces the previous version of that file for that tenant, so answers don't mix old and new policies. Searches keep using the previous version until the new one is completely stored, then switch in one step. If an upload fails, the previous version stays. The server deletes replaced text within about two minutes. If the vector store takes more than 30 seconds to search, the search starts over, and after four slow tries `/query` returns a 502 instead of an incomplete answer.
+Uploading a file again replaces the previous version of that file for that tenant, so answers don't mix old and new policies. Searches keep using the previous version until the new one is completely stored, then switch in one step. If an upload fails, the previous version stays. The server removes replaced text from the vector store within about two minutes (Chroma's file [keeps a copy for longer](#delete-a-document)). If the vector store takes more than 30 seconds to search, the search starts over, and after four slow tries `/query` returns a 502 instead of an incomplete answer.
 
 Pinecone needs a moment before new text can be searched, normally a few seconds. An upload waits for that before it switches, so the request takes longer. After 30 seconds it switches anyway, and the document can be missing from answers until Pinecone catches up.
 
@@ -153,6 +153,25 @@ curl -X POST http://localhost:8000/query \
 Each source in the answer carries the `upload_id` that `/ingest` returned for that file. Keep it next to answers you cache or show again, to see later which version they came from.
 
 Now send the same question with `"tenant_id": "globex"`. The search only sees Globex's documents, so Acme's leave policy never reaches the model.
+
+### Delete a document
+
+```bash
+curl -X POST http://localhost:8000/documents/delete \
+  -H "X-API-Key: <your key>" \
+  -H "Content-Type: application/json" \
+  -d '{"source": "employee-handbook.md", "tenant_id": "acme"}'
+```
+
+`source` is the name the file was uploaded with. Searches that start after the response leave the document out. Uploads that were requested before the delete don't bring it back; later ones do. If there is no document with that name, the response is a 404. Any key that may upload for a tenant may also delete that tenant's documents.
+
+Some things take longer, or need your attention:
+
+- **Stored text** is removed from the vector store within about two minutes, or a little over an hour if it came from an upload that crashed.
+- **Chroma** also keeps a copy in its database file until about 1,000 more chunks have been stored. Searches can't reach it, but somebody with access to the file can.
+- **`uploads.db`** keeps hashes of the tenant and the document name, but no text. Keep the file on storage that survives a restart: if it is lost before the text is removed, the document shows up again and has to be deleted again.
+- **Several servers on one Pinecone index:** the others can show the document until its text is removed. If one of them is uploading the same document at that moment, part of it can stay, so delete it again once that upload is done.
+- **Pinecone text stored before 1.1** isn't found. Ingest into a fresh index instead, as described under "Upgrading to 1.1".
 
 ### Bind API keys to tenants
 

@@ -33,6 +33,16 @@ class IngestResponse(BaseModel):
     files: list[IngestedFile]
 
 
+class DeleteRequest(BaseModel):
+    source: str = Field(..., min_length=1, description="Name of the document, exactly as it was uploaded.")
+    tenant_id: Optional[str] = Field(default=None, description="Tenant that owns the document. Required unless the API key is bound to exactly one tenant.")
+
+
+class DeleteResponse(BaseModel):
+    source: str
+    tenant_id: str
+
+
 class HealthResponse(BaseModel):
     status: str
     environment: str

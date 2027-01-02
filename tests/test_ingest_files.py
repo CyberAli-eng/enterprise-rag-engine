@@ -28,7 +28,7 @@ def client(monkeypatch, tmp_path):
     security._request_log.clear()
     stored = []
 
-    def fake_add(chunks, tenant_id):
+    def fake_add(chunks, tenant_id, requested_after):
         stored.extend(chunks)
         return Stored(len(chunks), {chunk.metadata["source"]: f"id of {chunk.metadata['source']}" for chunk in chunks})
 
@@ -94,7 +94,7 @@ def test_slow_ingest_does_not_block_other_requests(client, monkeypatch):
     http, _ = client
     started, release = threading.Event(), threading.Event()
 
-    def slow_add(chunks, tenant_id):
+    def slow_add(chunks, tenant_id, requested_after):
         started.set()
         release.wait(timeout=10)
         return Stored(len(chunks), {"a.txt": "id"})
