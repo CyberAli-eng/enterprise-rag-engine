@@ -30,7 +30,7 @@ from langchain_core.vectorstores import VectorStore
 from app.config import get_settings
 from app.services import pinecone_writes, uploads
 from app.services.embeddings import get_embeddings
-from app.services.uploads import CURRENT, DELETED, MAX_HIDDEN, UploadTable
+from app.services.uploads import CURRENT, DELETED, MAX_HIDDEN, PENDING, UploadTable
 
 logger = logging.getLogger(__name__)
 
@@ -187,13 +187,19 @@ def _delete(store: VectorStore, ids: list[str]) -> None:
             store.delete(ids=batch)
 
 
-def add_documents(documents: list[Document], tenant_id: str) -> Stored:
+def last_upload_started() -> int:
+    """Call this when an upload is requested, and pass the result to `add_documents`."""
+    return _upload_table().last_started()
+
+
+def add_documents(documents: list[Document], tenant_id: str, requested_after: Optional[int] = None) -> Stored:
     """Embed and store chunks for one tenant, replacing older versions of the same documents.
 
     A document is identified by its tenant and `source`. Searches keep using the previous version
     until all new chunks are stored, then switch to the new one in a single step. If the upload
     fails, they stay on the previous version. When uploads of one document overlap, the one that
-    started last wins.
+    started last wins. An upload doesn't bring back a document that was deleted in the meantime.
+    Reading the files can take long, so pass what `last_upload_started` returned before that.
 
     Servers that share a vector store must share the upload table too. With separate tables, both
     versions show up until the replaced one is deleted, and after uploads that overlap, until the
@@ -203,6 +209,8 @@ def add_documents(documents: list[Document], tenant_id: str) -> Stored:
     if not documents:
         return Stored(0, {})
     store, table = get_vector_store(), _upload_table()
+    if requested_after is None:
+        requested_after = table.last_started()
 
     sources = {doc.metadata.get("source", "unknown") for doc in documents}
     # Each document gets its own upload id, because each is replaced on its own later.
@@ -235,7 +243,7 @@ def add_documents(documents: list[Document], tenant_id: str) -> Stored:
             # Switch anyway: failing would only make the client upload the same chunks again.
             logger.warning("Pinecone stored an upload, but it may not be searchable yet. "
                            "Until it is, its documents can be missing from answers.")
-        table.switch(batch, untracked=older_uploads)
+        table.switch(batch, untracked=older_uploads, requested_after=requested_after)
     except BaseException:  # also when a script is stopped with Ctrl-C
         _abandon(table, batch)
         raise
@@ -247,6 +255,34 @@ def add_documents(documents: list[Document], tenant_id: str) -> Stored:
     except Exception:
         logger.exception("Could not delete old chunks; the next upload tries again")
     return Stored(len(ids), {source: upload_ids[_document_id(tenant_id, source)] for source in sources})
+
+
+def delete_document(source: str, tenant_id: str) -> bool:
+    """Delete one document of one tenant. Returns False if there is no such document.
+
+    This is recorded as a new version without any chunks. So searches that start from now on leave
+    the document out, and an upload that started earlier can't bring it back. Its text is deleted
+    by `clean_up`, when no search can be using it anymore.
+    """
+    tenant_id = _checked_tenant(tenant_id)
+    store, table = get_vector_store(), _upload_table()
+    document = _document_id(tenant_id, source)
+    older_uploads, random_ids = _group_by_upload(_existing_chunk_ids(store, tenant_id, source))
+    known = table.uploads_of([document])
+    exists = any(upload.state == PENDING or (upload.state == CURRENT and upload.chunks) for upload in known.values())
+    untracked = any(upload_id not in known for _, upload_id, _, _ in older_uploads)
+    if not (exists or untracked or random_ids):
+        return False
+
+    batch = uuid.uuid4().hex
+    table.start(batch, tenant_id, {document: (uuid.uuid4().hex, 0)})
+    try:
+        table.switch(batch, untracked=older_uploads)
+    except BaseException:
+        _abandon(table, batch)
+        raise
+    _delete(store, random_ids)  # the table can't keep track of these, so a failure must reach the caller
+    return True
 
 
 def _store_chunks(store: VectorStore, chunks: list[Document], ids: list[str]) -> Optional[pinecone_writes.Write]:

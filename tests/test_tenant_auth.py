@@ -100,7 +100,7 @@ def client(monkeypatch):
         calls["query"] = tenant_id
         return QueryResponse(answer="ok", sources=[])
 
-    def fake_add(chunks, tenant_id=None):
+    def fake_add(chunks, tenant_id=None, requested_after=None):
         calls["ingest"] = tenant_id
         return Stored(len(chunks), {chunk.metadata["source"]: "id" for chunk in chunks})
 

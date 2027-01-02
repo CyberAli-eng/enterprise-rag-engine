@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import routes_health, routes_ingest, routes_query
+from app.api import routes_documents, routes_health, routes_ingest, routes_query
 from app.config import get_settings
 from app.core.logging_config import configure_logging
 from app.services.vector_store import check_upload_table, clean_up
@@ -56,6 +56,7 @@ app.add_middleware(
 app.include_router(routes_health.router)
 app.include_router(routes_ingest.router)
 app.include_router(routes_query.router)
+app.include_router(routes_documents.router)
 
 if not settings.api_key_list and settings.environment == "production":
     logger.warning(

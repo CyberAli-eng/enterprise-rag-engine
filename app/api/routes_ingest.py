@@ -9,7 +9,7 @@ from app.core.security import authorize_tenant, enforce_rate_limit, verify_api_k
 from app.models.schemas import IngestedFile, IngestResponse
 from app.services.chunking import chunk_documents
 from app.services.parsing import UnreadableDocumentError, parse_file
-from app.services.vector_store import add_documents
+from app.services.vector_store import add_documents, last_upload_started
 from langchain_core.documents import Document
 
 logger = logging.getLogger(__name__)
@@ -23,10 +23,11 @@ _MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MB per file — guards against abuse/over
 _ingest_threads = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ingest")
 
 
-def _parse_and_store(uploads: list[tuple[str, bytes]], tenant_id: str) -> tuple[int, list[IngestedFile]]:
+def _parse_and_store(uploads: list[tuple[str, bytes]], tenant_id: str,
+                     requested_after: int) -> tuple[int, list[IngestedFile]]:
     parsed = [(name, parse_file(name, raw)) for name, raw in uploads]
     documents: list[Document] = [document for _, file in parsed for document in file.documents]
-    stored = add_documents(chunk_documents(documents), tenant_id=tenant_id)
+    stored = add_documents(chunk_documents(documents), tenant_id=tenant_id, requested_after=requested_after)
     return stored.chunks, [IngestedFile(source=name, upload_id=stored.upload_ids[name],
                                         pages_without_text=file.pages_without_text) for name, file in parsed]
 
@@ -51,7 +52,10 @@ async def ingest_documents(
 
     loop = asyncio.get_running_loop()
     try:
-        count, ingested = await loop.run_in_executor(_ingest_threads, _parse_and_store, uploads, tenant_id)
+        # Before waiting for a thread and reading the files: a delete that comes after this must win.
+        requested_after = await asyncio.to_thread(last_upload_started)
+        count, ingested = await loop.run_in_executor(
+            _ingest_threads, _parse_and_store, uploads, tenant_id, requested_after)
     except UnreadableDocumentError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception:

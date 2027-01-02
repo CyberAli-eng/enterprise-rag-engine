@@ -9,6 +9,8 @@ switch: one transaction that makes the new upload current. Each upload is in one
 - replaced: a newer upload took over, or it failed; its chunks are deleted after a grace period
 - deleted:  its chunks were deleted; kept for a day, in case some of them turn up late
 
+Deleting a document is recorded as an upload without chunks that becomes current.
+
 The table only decides which *version* of a document is shown. Keeping tenants apart is the job of
 the tenant filter on every search, which doesn't depend on it. Tenants and documents are stored as
 hashes, because names can be long and can be confidential.
@@ -19,7 +21,7 @@ import time
 from collections.abc import Collection, Iterable, Mapping
 from functools import lru_cache
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 from sqlalchemy import (
     URL,
@@ -158,8 +160,12 @@ class UploadTable:
         with self._engine.begin() as db:
             self._touch(db, batch)
 
-    def switch(self, batch: str, untracked: Collection[tuple[str, str, int, int]] = ()) -> None:
+    def switch(self, batch: str, untracked: Collection[tuple[str, str, int, int]] = (),
+               requested_after: Optional[int] = None) -> None:
         """Make every document of the batch current at once, unless a newer upload already is.
+
+        `requested_after` is what `last_started` returned when the upload was requested. Documents
+        that were deleted since then stay deleted.
 
         `untracked` are older uploads found in the vector store, as (document, upload id, first
         chunk, chunk count). Those the table doesn't know yet are recorded as replaced in the same step.
@@ -169,7 +175,7 @@ class UploadTable:
             mine = db.execute(select(_uploads.c.id, _uploads.c.document, _uploads.c.tenant)
                               .where(_uploads.c.batch == batch, _uploads.c.state == PENDING)).all()
             for row in mine:
-                self._make_current(db, row.id, row.document)
+                self._make_current(db, row.id, row.document, row.id if requested_after is None else requested_after)
             tenants = {row.document: row.tenant for row in mine}
             # Compare pairs: v1.1 gave all documents that were uploaded together the same upload id.
             known = {(upload.document, upload.upload_id) for upload in self._uploads_of(db, tenants)}
@@ -181,11 +187,15 @@ class UploadTable:
             if rows:
                 db.execute(insert(_uploads), rows)
 
-    def _make_current(self, db: Connection, row_id: int, document: str) -> None:
-        current = (_uploads.c.store == self._store, _uploads.c.document == document, _uploads.c.state == CURRENT)
-        newer = db.execute(select(_uploads.c.id).where(*current, _uploads.c.id > row_id)).first()
+    def _make_current(self, db: Connection, row_id: int, document: str, requested_after: int) -> None:
+        mine = (_uploads.c.store == self._store, _uploads.c.document == document)
+        current = _uploads.c.state == CURRENT
+        newer_upload = and_(current, _uploads.c.id > row_id)
+        # In any state, because an upload that came after the delete may be current by now.
+        later_delete = and_(_uploads.c.chunks == 0, _uploads.c.id > requested_after)
+        newer = db.execute(select(_uploads.c.id).where(*mine, or_(newer_upload, later_delete))).first()
         if not newer:
-            db.execute(update(_uploads).where(*current).values(state=REPLACED, changed_at=_now()))
+            db.execute(update(_uploads).where(*mine, current).values(state=REPLACED, changed_at=_now()))
         db.execute(update(_uploads).where(_uploads.c.id == row_id)
                    .values(state=REPLACED if newer else CURRENT, changed_at=_now()))
 
