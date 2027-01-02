@@ -75,6 +75,7 @@ def answer_question(question: str, tenant_id: str) -> QueryResponse:
             source=doc.metadata.get("source", "unknown"),
             snippet=doc.page_content[:280],
             page=doc.metadata.get("page"),
+            upload_id=doc.metadata.get("upload_id"),
         )
         for doc in chunks
     ]

@@ -127,7 +127,7 @@ Or bulk-ingest a folder without going through HTTP:
 python scripts/ingest_cli.py ./sample_docs/globex --tenant-id globex
 ```
 
-Supported files: `.txt`, `.md`, `.pdf` and `.docx`, up to 5 MB each and 20 files per request. PDF answers cite the page number. Scanned PDFs need OCR first, and password-protected files are rejected. PDF and DOCX files are read in a separate process that is stopped after 30 seconds. On Linux, including the Docker image, it may also use at most 512 MB of memory; Windows and macOS have no memory limit.
+Supported files: `.txt`, `.md`, `.pdf` and `.docx`, up to 5 MB each and 20 files per request. PDF answers cite the page number. Scanned PDFs need OCR first: a file without any text is rejected, and if only some pages have no text, the response lists them in `pages_without_text`. Password-protected files are rejected. PDF and DOCX files are read in a separate process that is stopped after 30 seconds. On Linux, including the Docker image, it may also use at most 512 MB of memory; Windows and macOS have no memory limit.
 
 Uploading a file again replaces the previous version of that file for that tenant, so answers don't mix old and new policies. Searches keep using the previous version until the new one is completely stored, then switch in one step. If an upload fails, the previous version stays. The server deletes replaced text within about two minutes. If the vector store takes more than 30 seconds to search, the search starts over, and after four slow tries `/query` returns a 502 instead of an incomplete answer.
 
@@ -149,6 +149,8 @@ curl -X POST http://localhost:8000/query \
   -H "Content-Type: application/json" \
   -d '{"question": "How many days of annual leave do I get?", "tenant_id": "acme"}'
 ```
+
+Each source in the answer carries the `upload_id` that `/ingest` returned for that file. Keep it next to answers you cache or show again, to see later which version they came from.
 
 Now send the same question with `"tenant_id": "globex"`. The search only sees Globex's documents, so Acme's leave policy never reaches the model.
 

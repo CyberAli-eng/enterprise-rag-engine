@@ -6,9 +6,9 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 from app.core.security import authorize_tenant, enforce_rate_limit, verify_api_key
-from app.models.schemas import IngestResponse
+from app.models.schemas import IngestedFile, IngestResponse
 from app.services.chunking import chunk_documents
-from app.services.parsing import UnreadableDocumentError, parse_document
+from app.services.parsing import UnreadableDocumentError, parse_file
 from app.services.vector_store import add_documents
 from langchain_core.documents import Document
 
@@ -23,11 +23,12 @@ _MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MB per file — guards against abuse/over
 _ingest_threads = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ingest")
 
 
-def _parse_and_store(uploads: list[tuple[str, bytes]], tenant_id: str) -> int:
-    documents: list[Document] = []
-    for name, raw in uploads:
-        documents.extend(parse_document(name, raw))
-    return add_documents(chunk_documents(documents), tenant_id=tenant_id)
+def _parse_and_store(uploads: list[tuple[str, bytes]], tenant_id: str) -> tuple[int, list[IngestedFile]]:
+    parsed = [(name, parse_file(name, raw)) for name, raw in uploads]
+    documents: list[Document] = [document for _, file in parsed for document in file.documents]
+    stored = add_documents(chunk_documents(documents), tenant_id=tenant_id)
+    return stored.chunks, [IngestedFile(source=name, upload_id=stored.upload_ids[name],
+                                        pages_without_text=file.pages_without_text) for name, file in parsed]
 
 
 @router.post("", response_model=IngestResponse)
@@ -50,7 +51,7 @@ async def ingest_documents(
 
     loop = asyncio.get_running_loop()
     try:
-        count = await loop.run_in_executor(_ingest_threads, _parse_and_store, uploads, tenant_id)
+        count, ingested = await loop.run_in_executor(_ingest_threads, _parse_and_store, uploads, tenant_id)
     except UnreadableDocumentError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception:
@@ -58,4 +59,4 @@ async def ingest_documents(
         raise HTTPException(status_code=502, detail="Upstream embedding/vector store request failed")
 
     logger.info("Ingested %d files (%d chunks) for tenant=%s", len(files), count, tenant_id)
-    return IngestResponse(documents_ingested=len(files), chunks_created=count, tenant_id=tenant_id)
+    return IngestResponse(documents_ingested=len(files), chunks_created=count, tenant_id=tenant_id, files=ingested)

@@ -22,7 +22,7 @@ import uuid
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from langchain_core.documents import Document
 from langchain_core.vectorstores import VectorStore
@@ -48,6 +48,11 @@ _MAX_TRY_SECONDS = uploads.GRACE_SECONDS / 2
 
 class SearchTooSlowError(RuntimeError):
     """Raised when every try took so long that documents could be missing from the results."""
+
+
+class Stored(NamedTuple):
+    chunks: int
+    upload_ids: dict[str, str]  # by source; search results carry the same id
 
 
 class MissingTenantError(ValueError):
@@ -182,7 +187,7 @@ def _delete(store: VectorStore, ids: list[str]) -> None:
             store.delete(ids=batch)
 
 
-def add_documents(documents: list[Document], tenant_id: str) -> int:
+def add_documents(documents: list[Document], tenant_id: str) -> Stored:
     """Embed and store chunks for one tenant, replacing older versions of the same documents.
 
     A document is identified by its tenant and `source`. Searches keep using the previous version
@@ -196,7 +201,7 @@ def add_documents(documents: list[Document], tenant_id: str) -> int:
     """
     tenant_id = _checked_tenant(tenant_id)
     if not documents:
-        return 0
+        return Stored(0, {})
     store, table = get_vector_store(), _upload_table()
 
     sources = {doc.metadata.get("source", "unknown") for doc in documents}
@@ -241,7 +246,7 @@ def add_documents(documents: list[Document], tenant_id: str) -> int:
         clean_up()
     except Exception:
         logger.exception("Could not delete old chunks; the next upload tries again")
-    return len(ids)
+    return Stored(len(ids), {source: upload_ids[_document_id(tenant_id, source)] for source in sources})
 
 
 def _store_chunks(store: VectorStore, chunks: list[Document], ids: list[str]) -> Optional[pinecone_writes.Write]:

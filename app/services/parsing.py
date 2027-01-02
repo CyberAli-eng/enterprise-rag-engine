@@ -10,6 +10,7 @@ import logging
 import subprocess
 import sys
 from pathlib import Path, PurePath
+from typing import NamedTuple
 
 from langchain_core.documents import Document
 
@@ -27,8 +28,18 @@ class UnreadableDocumentError(ValueError):
     """The file is unsupported, damaged, protected, empty or too large."""
 
 
+class ParsedFile(NamedTuple):
+    documents: list[Document]
+    pages_without_text: list[int]  # usually scans, which need OCR before they can be searched
+
+
 def parse_document(filename: str, raw: bytes) -> list[Document]:
     """Extract text from one file. PDFs give one document per page, with its page number."""
+    return parse_file(filename, raw).documents
+
+
+def parse_file(filename: str, raw: bytes) -> ParsedFile:
+    """Like parse_document, but also says which pages had no text."""
     extension = PurePath(filename).suffix.lower()
     if extension not in SUPPORTED_EXTENSIONS:
         supported = ", ".join(sorted(SUPPORTED_EXTENSIONS))
@@ -46,7 +57,7 @@ def parse_document(filename: str, raw: bytes) -> list[Document]:
             documents.append(Document(page_content=text, metadata=metadata))
     if not documents:
         raise UnreadableDocumentError(f"{filename} contains no readable text (scanned documents need OCR first)")
-    return documents
+    return ParsedFile(documents, [number for number, text in pages if number is not None and not text.strip()])
 
 
 def _decode(filename: str, raw: bytes) -> str:

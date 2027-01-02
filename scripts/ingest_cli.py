@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.config import get_settings  # noqa: E402
 from app.services.chunking import chunk_documents  # noqa: E402
-from app.services.parsing import SUPPORTED_EXTENSIONS, UnreadableDocumentError, parse_document  # noqa: E402
+from app.services.parsing import SUPPORTED_EXTENSIONS, UnreadableDocumentError, parse_file  # noqa: E402
 from app.services.vector_store import add_documents, wait_and_clean_up  # noqa: E402
 
 
@@ -34,11 +34,16 @@ def main() -> None:
     for path in sorted(folder.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in SUPPORTED_EXTENSIONS:
             continue
+        name = path.relative_to(folder).as_posix()
         try:
-            documents.extend(parse_document(path.relative_to(folder).as_posix(), path.read_bytes()))
+            parsed = parse_file(name, path.read_bytes())
         except UnreadableDocumentError as exc:
             print(f"Skipped: {exc}", file=sys.stderr)
             continue
+        documents.extend(parsed.documents)
+        if parsed.pages_without_text:
+            pages = ", ".join(map(str, parsed.pages_without_text))
+            print(f"{name}: no text on page {pages}. Scanned pages need OCR first.", file=sys.stderr)
         file_count += 1
 
     if not documents:
@@ -47,7 +52,7 @@ def main() -> None:
 
     chunks = chunk_documents(documents)
     try:
-        count = add_documents(chunks, tenant_id=args.tenant_id)
+        count = add_documents(chunks, tenant_id=args.tenant_id).chunks
         print(f"Ingested {file_count} files -> {count} chunks (tenant={args.tenant_id})")
     finally:
         if get_settings().vector_store == "pinecone":
