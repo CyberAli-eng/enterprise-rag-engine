@@ -73,10 +73,12 @@ def get_vector_store() -> VectorStore:
 def _get_chroma_store(embeddings) -> VectorStore:
     from langchain_chroma import Chroma
 
+    from app.services.chroma_client import ChromaClient
+
     return Chroma(
         collection_name=get_settings().chroma_collection,
         embedding_function=embeddings,
-        persist_directory=get_settings().chroma_persist_dir,
+        client=ChromaClient(get_settings().chroma_persist_dir),  # type: ignore[arg-type]
     )
 
 
